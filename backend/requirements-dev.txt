@@ -1,0 +1,2 @@
+# Pinned development/test dependencies for Sentinel Stage 1 Backend
+pytest==8.3.4                 # Automated unit, integration & security tests (MIT)

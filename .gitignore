@@ -1,0 +1,33 @@
+# Runtime data, databases, evidence, logs, caches (NEVER commit)
+data/
+artifacts/
+*.db
+*.sqlite
+*.sqlite3
+*.token
+runtime.token
+
+# Environment & secrets
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+*.egg-info/
+.pytest_cache/
+
+# Node / Next.js
+node_modules/
+apps/web/.next/
+apps/web/out/
+apps/web/tsconfig.tsbuildinfo
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

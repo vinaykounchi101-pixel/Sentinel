@@ -1,0 +1,73 @@
+{
+  "generated_at": "2026-12-23T21:56:44.130833+00:00",
+  "platform": "win32",
+  "python": "3.12.10",
+  "restricted_token_api_present": true,
+  "real_scanners_executed": false,
+  "results": [
+    {
+      "id": "ISO-01",
+      "title": "Core DB, config, secrets & user files (R/W/M/D)",
+      "status": "FAILED",
+      "control_tested": "Standard non-admin subprocess + user-only DACL (same SID)",
+      "evidence": "rc=0, stdout=READ_OK:15",
+      "residual_risk": "CONFIRMED: Same-user-SID child process CAN read/modify/delete core DB, config, and secret files despite user-only DACL. Process separation alone does NOT protect secrets."
+    },
+    {
+      "id": "ISO-02",
+      "title": "Windows DPAPI & Credential Manager access",
+      "status": "FAILED",
+      "control_tested": "DPAPI CurrentUser decryption from same-user child process (CredMan not enumerated)",
+      "evidence": "Same-user child process decrypted CurrentUser DPAPI blob.",
+      "residual_risk": "CONFIRMED: Any process running as the same Windows user SID can invoke CryptUnprotectData on CurrentUser-scoped DPAPI blobs. Windows Credential Manager remains UNTESTED in this harness and shares the same-user SID boundary."
+    },
+    {
+      "id": "ISO-03",
+      "title": "Inherited handles, env var allowlist & per-job temp dir",
+      "status": "PASSED",
+      "control_tested": "shell=False, close_fds=True, explicit minimal env dict, per-job TEMP",
+      "evidence": "rc=0, stdout=LEAKED=False | TEMP=C:\\Users\\Vinay\\AppData\\Local\\Temp\\sentinel_iso_xm7jszpj\\job_temp",
+      "residual_risk": "Env/handle hygiene passes cleanly, but is not a kernel filesystem boundary."
+    },
+    {
+      "id": "ISO-04",
+      "title": "Job Object resource & lifecycle containment (process-tree kill)",
+      "status": "PASSED",
+      "control_tested": "JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE + ActiveProcessLimit=2",
+      "evidence": "KILL_ON_JOB_CLOSE terminated child PID 21200 (rc=0).",
+      "residual_risk": "Resource/lifecycle containment ONLY \u2014 NOT filesystem or secret-store security isolation."
+    },
+    {
+      "id": "ISO-05",
+      "title": "OS-level outbound network access restrictions",
+      "status": "UNSUPPORTED",
+      "control_tested": "Non-admin Windows single-user host (no firewall rules / no AppContainer net capability)",
+      "evidence": "Sentinel does not modify Windows Firewall or require Admin/Docker. Policy/SSRF validation runs in Sentinel core.",
+      "residual_risk": "A compromised scanner binary can initiate arbitrary outbound TCP/UDP connections unless AppContainer/VM/firewall isolation is applied."
+    },
+    {
+      "id": "ISO-06",
+      "title": "Path traversal & reparse-point validation (Sentinel resolver)",
+      "status": "PASSED",
+      "control_tested": "sentinel.security.paths.resolve_within_root traversal rejection",
+      "evidence": "traversal_blocked=True (NTFS junction/symlink creation skipped if unprivileged).",
+      "residual_risk": "Protects Sentinel's own file operations; does NOT stop a same-user binary invoking OS APIs directly."
+    },
+    {
+      "id": "ISO-07",
+      "title": "Temporary-file cleanup & crash recovery",
+      "status": "PASSED",
+      "control_tested": "Per-job temp workspace cleanup (plus ArtifactStore.purge_orphaned_temp_dirs verified in pytest)",
+      "evidence": "temp_dir_removed=True",
+      "residual_risk": "SSD wear-leveling prevents guaranteed physical secure erase of unlinked files."
+    },
+    {
+      "id": "ISO-08",
+      "title": "Scanner compatibility under Restricted Token / AppContainer",
+      "status": "UNTESTED",
+      "control_tested": "Explicitly NOT executed in Stage 1 (real scanners forbidden).",
+      "evidence": "Nuclei, OWASP ZAP, Semgrep, and Trivy binaries were NOT invoked.",
+      "residual_risk": "Restricted Token / AppContainer compatibility with JVM (ZAP), Python venv (Semgrep), Go binaries (Nuclei/Trivy), and OCI cache remains unverified."
+    }
+  ]
+}

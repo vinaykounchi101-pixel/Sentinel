@@ -1,0 +1,37 @@
+env:
+  contexts:
+    - name: "SentinelLocalLab"
+      urls:
+        - "http://127.0.0.1:18080"
+      includePaths:
+        - "http://127\\.0\\.0\\.1:18080.*"
+  parameters:
+    failOnError: false
+    failOnWarning: false
+    progressToStdout: true
+jobs:
+  - type: passiveScan-config
+    parameters:
+      maxAlertsPerRule: 10
+      scanOnlyInScope: true
+  - type: spider
+    parameters:
+      context: "SentinelLocalLab"
+      url: "http://127.0.0.1:18080"
+      maxDuration: 1
+      maxDepth: 2
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 1
+  - type: report
+    parameters:
+      template: "traditional-json"
+      reportDir: "D:\\sentinel_lab\\zap\\reports"
+      reportFile: "zap_passive_localhost"
+      reportTitle: "OWASP ZAP Passive Scan — Sentinel Localhost Lab"
+  - type: report
+    parameters:
+      template: "traditional-html"
+      reportDir: "D:\\sentinel_lab\\zap\\reports"
+      reportFile: "zap_passive_localhost_html"
+      reportTitle: "OWASP ZAP Passive Scan — Sentinel Localhost Lab"

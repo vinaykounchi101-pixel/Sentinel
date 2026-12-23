@@ -1,0 +1,24 @@
+# 01 — COMPETITOR INVENTORY
+
+**Research Date:** 2026-12-21  
+**Total Products:** 17  
+
+| # | Product | Category | Primary Specialization | Official Website | Licensing Model | Accessibility | Research Status | Hands-On Testing Status |
+|---|---|---|---|---|---|---|---|---|
+| 1 | **Wazuh** | A: All-in-One | Endpoint XDR & OpenSearch SIEM | https://wazuh.com/ | Open Source (GPLv2 / Apache 2.0) + Commercial Cloud | Public docs + Live CTI portal (`cti.wazuh.com`) | Completed | **Hands-on tested** (CTI Explorer); Agent/SIEM documented |
+| 2 | **Security Onion** | A: All-in-One | NSM, Suricata/Zeek, PCAP & Threat Hunting | https://securityonionsolutions.com/ | Source-Available (Elastic License 2.0) + Pro | Public docs + Architecture diagrams | Completed | Documented only (requires VM/ISO install) |
+| 3 | **Rapid7** | A: All-in-One | Exposure Command, InsightVM, InsightIDR, InsightAppSec | https://www.rapid7.com/ | Proprietary Commercial SaaS / Hybrid | Public marketing & docs; UI sales-gated | Completed | Documented only (commercial paywall) |
+| 4 | **Burp Suite** | B: Web App Sec | Manual Proxy/Repeater + DAST + Collaborator | https://portswigger.net/burp | Proprietary (Free Community; $499/yr Pro; Quote DAST) | Public docs + UI previews | Completed | Documented only (desktop binary not installed) |
+| 5 | **OWASP ZAP** | B: Web App Sec | Open-Source DAST, Automation Framework & Proxy | https://www.zaproxy.org/ | Open Source (Apache 2.0) | Public docs + API reference | Completed | Documented only (Docker/Java not installed) |
+| 6 | **Invicti** | B: Web App Sec | Proof-Based DAST, IAST (Shark) & ASPM | https://www.invicti.com/ | Proprietary Commercial SaaS / On-Prem | Public product/platform pages; UI login-gated | Completed | Documented only (commercial paywall) |
+| 7 | **Nuclei** | B: Web App Sec | YAML Template Multi-Protocol Scanner + PDCP | https://docs.projectdiscovery.io/tools/nuclei/overview | Open Source (MIT) + Commercial Cloud (PDCP) | Public docs, GitHub, PDCP Cloud preview | Completed | **Observed in official demo** (`cloud.projectdiscovery.io`); CLI documented |
+| 8 | **Nessus** | C: Network & VA | NASL-Based Network & Compliance Scanner | https://www.tenable.com/products/nessus | Proprietary (Free 5-IP Essentials; ~$4,790/yr Pro) | Public docs & product pages | Completed | Documented only (local install not performed) |
+| 9 | **OpenVAS** | C: Network & VA | Open-Source GVM Network Vulnerability Scanner | https://www.openvas.org/ | Open Source (GPLv2+) + Enterprise Feed | Public GOS 24.10 & Community docs | Completed | Documented only (Docker/GVM not deployed) |
+| 10 | **Qualys VMDR** | C: Network & VA | Cloud-Native VM, Cloud Agent & TruRisk Scoring | https://www.qualys.com/apps/vulnerability-management-detection-response/ | Proprietary Commercial SaaS | Public product/docs (`docs.qualys.com` SSL mismatch; used `qualys.com/documentation/`) | Completed | Documented only (commercial paywall) |
+| 11 | **OpenCTI** | D: Threat Intel / OSINT | STIX 2.1 Knowledge Graph & CTI Connectors | https://filigran.io/solutions/opencti/ | Open Source (Apache 2.0) + Enterprise Edition | Public docs + `demo.opencti.io` (account-gated) | Completed | **Observed in official demo** login gate; features documented |
+| 12 | **MISP** | D: Threat Intel / OSINT | Event-Centric IOC Sharing & Correlation | https://www.misp-project.org/ | Open Source (AGPLv3) | Public docs + GitHub | Completed | Documented only (local stack not deployed) |
+| 13 | **Shodan** | D: Threat Intel / OSINT | Internet-Wide Service Banner & Exposure Search | https://www.shodan.io/ | Proprietary SaaS (Free basic; $49 one-time; $69+/mo) | Live public search + Developer API docs | Completed | **Hands-on tested** (live `shodan.io/search?query=apache`) |
+| 14 | **Censys** | D: Threat Intel / OSINT | Internet Host/Certificate Search & ASM | https://censys.com/ | Proprietary SaaS (Free 250/mo; Paid tiers) + OSS ZMap/LZR | Public site & docs (`search.censys.io` returned 403) | Completed | Documented only (`search.censys.io` 403 block) |
+| 15 | **Nmap** | E: Tool Integrations | Raw-Socket Port/Service/OS Discovery & NSE | https://nmap.org/ | Source-Available (NPSL — OEM license for commercial embed) | Public Reference Guide & Zenmap screenshots | Completed | Documented only (local binary not installed) |
+| 16 | **Semgrep** | E: Tool Integrations | AST/CST SAST, Reachable SCA & Secrets | https://semgrep.dev/ | Open Source CLI (LGPL-2.1) + Pro Engine Commercial | Public docs + **Live Playground** (`semgrep.dev/playground`) | Completed | **Hands-on tested** (live rule run in Semgrep Playground) |
+| 17 | **Trivy** | E: Tool Integrations | Single-Binary Container, SBOM, IaC & Secret Scanner | https://trivy.dev/ | Open Source (Apache 2.0) | Public docs + GitHub | Completed | Documented only (local binary not installed) |

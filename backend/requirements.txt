@@ -1,0 +1,15 @@
+# Pinned runtime dependencies for Sentinel Stage 1 Backend
+# Each dependency is free/open-source and chosen per blueprint v0.3.1.
+
+fastapi==0.115.6              # Web API framework + OpenAPI generation (MIT)
+uvicorn==0.34.0               # ASGI server for loopback local API (BSD-3)
+pydantic==2.10.5              # Data validation & typed schemas (MIT)
+pydantic-settings==2.7.1      # Typed environment configuration (MIT)
+sqlalchemy==2.0.37            # ORM supporting SQLite local & PostgreSQL future (MIT)
+alembic==1.14.1               # Versioned database migrations (MIT)
+cryptography==44.0.0          # CSPRNG & crypto primitives (Apache-2.0/BSD-3)
+python-dotenv==1.0.1          # Local .env loading (BSD-3)
+httpx==0.28.1                 # CLI HTTP client & test client (BSD-3)
+click==8.1.8                  # CLI framework (BSD-3)
+rich==13.9.4                  # Readable CLI tables & status output (MIT)
+pywin32==308; sys_platform == "win32"  # Windows DPAPI, DACL & Job Objects (PSF)

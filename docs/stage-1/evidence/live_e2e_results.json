@@ -1,0 +1,28 @@
+{
+  "executed_at": "2026-12-23T22:11:22.214121+00:00",
+  "checks": {
+    "servers_started": "PASS",
+    "b2_launcher_issued_code": "PASS",
+    "01_dashboard_loads_live": "PASS",
+    "b1_fragment_cleared": "PASS",
+    "b1_no_localstorage_creds": "PASS",
+    "02_project_create_list": "PASS",
+    "03_asset_create_list": "PASS",
+    "04_05_web_mock_scan_and_status": "PASS",
+    "06_findings_ui_redacted": "PASS",
+    "07_cli_mock_scan": "PASS",
+    "09_web_job_visible_in_cli": "PASS",
+    "08_cli_job_visible_in_ui": "PASS",
+    "10_browser_refresh_preserves_state": "PASS",
+    "live_replay_rejected": "PASS",
+    "live_bad_host_rejected": "PASS",
+    "live_bad_origin_rejected": "PASS"
+  },
+  "screenshots": [
+    "docs\\stage-1\\evidence\\01_dashboard_live.png",
+    "docs\\stage-1\\evidence\\02_projects.png",
+    "docs\\stage-1\\evidence\\03_scans_web.png",
+    "docs\\stage-1\\evidence\\04_findings_ui.png",
+    "docs\\stage-1\\evidence\\05_scans_after_refresh_cli_parity.png"
+  ]
+}

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE nmaprun>
+<?xml-stylesheet href="file:///D:/sentinel_lab/nmap/nmap-7.92/nmap.xsl" type="text/xsl"?>
+<!-- Nmap 7.92 scan initiated Mon Dec 21 15:30:08 2026 as: D:\\sentinel_lab\\nmap\\nmap-7.92\\nmap.exe -&#45;unprivileged -sT -sV -Pn -p 18080 -&#45;script=http-title,http-headers -oX D:\\sentinel_lab\\nmap\\reports\\nmap_localhost_18080.xml -oN D:\\sentinel_lab\\nmap\\reports\\nmap_localhost_18080.txt 127.0.0.1 -->
+<nmaprun scanner="nmap" args="D:\\sentinel_lab\\nmap\\nmap-7.92\\nmap.exe -&#45;unprivileged -sT -sV -Pn -p 18080 -&#45;script=http-title,http-headers -oX D:\\sentinel_lab\\nmap\\reports\\nmap_localhost_18080.xml -oN D:\\sentinel_lab\\nmap\\reports\\nmap_localhost_18080.txt 127.0.0.1" start="1797847208" startstr="Mon Dec 21 15:30:08 2026" version="7.92" xmloutputversion="1.05">
+<scaninfo type="connect" protocol="tcp" numservices="1" services="18080"/>
+<verbose level="0"/>
+<debugging level="0"/>
+<host starttime="1797847208" endtime="1797847214"><status state="up" reason="user-set" reason_ttl="0"/>
+<address addr="127.0.0.1" addrtype="ipv4"/>
+<hostnames>
+<hostname name="localhost" type="PTR"/>
+</hostnames>
+<ports><port protocol="tcp" portid="18080"><state state="open" reason="syn-ack" reason_ttl="0"/><service name="http" product="BaseHTTPServer" version="0.6" extrainfo="Python 3.12.10" method="probed" conf="10"><cpe>cpe:/a:python:python:3.12.10</cpe></service><script id="http-headers" output="&#xa;  Server: BaseHTTP/0.6 Python/3.12.10&#xa;  Date: Mon, 21 Dec 2026 10:00:14 GMT&#xa;  Server: SentinelTestApp/1.0 Python/3.12&#xa;  X-Powered-By: DemoWeb/0.1&#xa;  Content-Type: text/html; charset=utf-8&#xa;  Set-Cookie: sentinel_demo_session=demo123456; Path=/&#xa;  Content-Length: 512&#xa;  &#xa;  (Request type: GET)&#xa;"/><script id="http-server-header" output="BaseHTTP/0.6 Python/3.12.10"><elem>BaseHTTP/0.6 Python/3.12.10</elem>
+</script><script id="http-title" output="Sentinel Local Test Target"><elem key="title">Sentinel Local Test Target</elem>
+</script></port>
+</ports>
+<times srtt="0" rttvar="5000" to="100000"/>
+</host>
+<runstats><finished time="1797847214" timestr="Mon Dec 21 15:30:14 2026" summary="Nmap done at Mon Dec 21 15:30:14 2026; 1 IP address (1 host up) scanned in 7.00 seconds" elapsed="7.00" exit="success"/><hosts up="1" down="0" total="1"/>
+</runstats>
+</nmaprun>
