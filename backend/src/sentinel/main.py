@@ -14,6 +14,7 @@ from sentinel.configuration.settings import Settings
 from sentinel.infrastructure.artifacts import ArtifactStore
 from sentinel.infrastructure.database import Base, create_db_engine, create_session_factory
 from sentinel.observability.logging import configure_logging, get_logger
+from sentinel.security.gates import Stage3GateRegistry
 from sentinel.security.local_api import LocalAuthManager
 from sentinel.security.middleware import LocalApiSecurityMiddleware
 from sentinel.security.redaction import redact_exception_message
@@ -97,6 +98,7 @@ def create_app(settings: Settings | None = None, *, extra_allowed_hosts: set[str
     app.state.artifact_store = artifact_store
     app.state.auth_manager = auth_manager
     app.state.supervisor = supervisor
+    app.state.gate_registry = Stage3GateRegistry()
 
     allowed_hosts = {
         f"127.0.0.1:{cfg.port}",

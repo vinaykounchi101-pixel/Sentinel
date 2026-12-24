@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -100,6 +101,11 @@ def main() -> int:
         backend_log_file = (tmp_path / "backend.log").open("w", encoding="utf-8")
         frontend_log_file = (tmp_path / "frontend.log").open("w", encoding="utf-8")
         try:
+            popen_extra = (
+                {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+                if sys.platform == "win32"
+                else {"start_new_session": True}
+            )
             backend_proc = subprocess.Popen(
                 [
                     str(VENV_PY),
@@ -118,6 +124,7 @@ def main() -> int:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                **popen_extra,
             )
             frontend_proc = subprocess.Popen(
                 ["npm.cmd", "run", "start", "--", "-H", "127.0.0.1", "-p", str(WEB_PORT)],
@@ -128,6 +135,7 @@ def main() -> int:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
+                **popen_extra,
             )
 
             _wait_backend_ready(f"{API_URL}/health", timeout=30.0)
@@ -314,20 +322,70 @@ def main() -> int:
             proc_states: dict[str, dict[str, object]] = {}
             for name, proc in (("frontend", frontend_proc), ("backend", backend_proc)):
                 if proc is None:
-                    proc_states[name] = {"started": False, "returncode": None, "state": "not_started"}
+                    proc_states[name] = {
+                        "started": False,
+                        "returncode": None,
+                        "shutdown_mode": "not_started",
+                        "state": "not_started",
+                    }
                     continue
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                        state = "terminated"
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=5)
-                        state = "killed"
+                if proc.poll() is not None:
+                    proc_states[name] = {
+                        "started": True,
+                        "returncode": proc.returncode,
+                        "shutdown_mode": "exited_prior",
+                        "state": "exited_gracefully" if proc.returncode == 0 else "exited_nonzero",
+                    }
+                    continue
+
+                # Attempt graceful shutdown first; record forced termination honestly if needed.
+                graceful_ok = False
+                try:
+                    if sys.platform == "win32":
+                        proc.send_signal(signal.CTRL_BREAK_EVENT)
+                    else:
+                        proc.send_signal(signal.SIGTERM)
+                    proc.wait(timeout=5)
+                    graceful_ok = proc.returncode == 0
+                except (OSError, ValueError, subprocess.TimeoutExpired):
+                    graceful_ok = False
+
+                if graceful_ok:
+                    proc_states[name] = {
+                        "started": True,
+                        "returncode": proc.returncode,
+                        "shutdown_mode": "graceful",
+                        "state": "exited_gracefully",
+                    }
                 else:
-                    state = "exited_prior"
-                proc_states[name] = {"started": True, "returncode": proc.returncode, "state": state}
+                    if proc.poll() is None:
+                        if sys.platform == "win32":
+                            try:
+                                subprocess.run(
+                                    ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                                    stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL,
+                                    shell=False,
+                                    check=False,
+                                    timeout=5,
+                                )
+                            except (subprocess.TimeoutExpired, OSError):
+                                pass
+                        if proc.poll() is None:
+                            try:
+                                proc.kill()
+                            except OSError:
+                                pass
+                        try:
+                            proc.wait(timeout=5)
+                        except subprocess.TimeoutExpired:
+                            pass
+                    proc_states[name] = {
+                        "started": True,
+                        "returncode": proc.returncode,
+                        "shutdown_mode": "forced_termination",
+                        "state": "force_terminated" if proc.poll() is not None else "termination_unconfirmed",
+                    }
             results["processes"] = proc_states
             backend_log_file.close()
             frontend_log_file.close()

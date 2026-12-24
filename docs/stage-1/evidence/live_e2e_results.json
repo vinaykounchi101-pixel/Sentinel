@@ -1,5 +1,5 @@
 {
-  "executed_at": "2026-12-24T12:42:34.669790+00:00",
+  "executed_at": "2026-12-24T14:36:36.618677+00:00",
   "checks": {
     "servers_started": "PASS",
     "b2_launcher_issued_code": "PASS",
@@ -29,12 +29,14 @@
     "frontend": {
       "started": true,
       "returncode": 1,
-      "state": "terminated"
+      "shutdown_mode": "forced_termination",
+      "state": "force_terminated"
     },
     "backend": {
       "started": true,
-      "returncode": 1,
-      "state": "terminated"
+      "returncode": 3,
+      "shutdown_mode": "forced_termination",
+      "state": "force_terminated"
     }
   },
   "error": null

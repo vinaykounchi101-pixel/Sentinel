@@ -7,10 +7,24 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+SeverityLiteral = Literal["Critical", "High", "Medium", "Low", "Informational"]
+PriorityLiteral = Literal["P1", "P2", "P3", "P4"]
+FindingStatusLiteral = Literal["Open", "Triaged", "False Positive", "Accepted Risk", "Fixed", "Reopened"]
+AssetTypeLiteral = Literal[
+    "domain", "url", "host", "ip", "port", "service",
+    "repository", "file", "package", "container", "cloud_resource",
+]
+
 
 class ProjectCreate(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     description: str = Field(default="", max_length=2000)
+
+
+class ProjectUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=2000)
+    is_archived: bool | None = None
 
 
 class ProjectOut(BaseModel):
@@ -33,6 +47,14 @@ class ScopeCreate(BaseModel):
     attested_by: str = Field(default="local-owner", max_length=128)
 
 
+class ScopeUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    allowed_targets: list[str] | None = Field(default=None, min_length=1)
+    excluded_targets: list[str] | None = None
+    allow_private_local_lab: bool | None = None
+    authorization_basis: str | None = Field(default=None, min_length=3, max_length=1000)
+
+
 class ScopeOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: str
@@ -48,12 +70,19 @@ class ScopeOut(BaseModel):
 
 class AssetCreate(BaseModel):
     project_id: str
-    asset_type: Literal[
-        "domain", "url", "host", "ip", "port", "service",
-        "repository", "file", "package", "container", "cloud_resource",
-    ]
+    asset_type: AssetTypeLiteral
     value: str = Field(min_length=1, max_length=512)
     discovery_source: str = Field(default="manual", max_length=64)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+
+class AssetUpdate(BaseModel):
+    asset_type: AssetTypeLiteral | None = None
+    value: str | None = Field(default=None, min_length=1, max_length=512)
+    metadata: dict[str, Any] | None = None
+    criticality: Literal["critical", "high", "medium", "low", "unknown"] | None = None
+    exposure: Literal["internet_facing", "internal", "local_only", "unknown"] | None = None
+    tags: list[str] | None = None
 
 
 class AssetOut(BaseModel):
@@ -64,6 +93,11 @@ class AssetOut(BaseModel):
     value: str
     canonical_key: str
     discovery_source: str
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    criticality: str = "unknown"
+    exposure: str = "unknown"
+    tags_json: list[str] = Field(default_factory=list)
+    last_assessed_at: datetime | None = None
     first_seen: datetime
     last_seen: datetime
 
@@ -101,7 +135,45 @@ class ScanJobOut(BaseModel):
 
 
 class FindingStatusUpdate(BaseModel):
-    status: Literal["Open", "Triaged", "False Positive", "Accepted Risk", "Fixed", "Reopened"]
+    status: FindingStatusLiteral
+
+
+class FindingTriageUpdate(BaseModel):
+    status: FindingStatusLiteral | None = None
+    severity: SeverityLiteral | None = None
+    priority: PriorityLiteral | None = None
+    triage_notes: str | None = Field(default=None, max_length=4000)
+    tags: list[str] | None = None
+    assigned_to: str | None = Field(default=None, max_length=128)
+    exploitability: Literal["known_exploited", "poc_available", "theoretical", "unlikely", "unknown"] | None = None
+    remediation_due_at: datetime | None = None
+    remediation_status: Literal["Pending", "In Progress", "Verified", "Deferred"] | None = None
+    remediation_verified: bool | None = None
+
+
+class FindingBulkStatusUpdate(BaseModel):
+    finding_ids: list[str] = Field(min_length=1, max_length=200)
+    status: FindingStatusLiteral
+
+
+class FindingCommentCreate(BaseModel):
+    body: str = Field(min_length=1, max_length=4000)
+    author: str = Field(default="local-owner", max_length=128)
+
+
+class FindingCommentOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    finding_id: str
+    author: str
+    body: str
+    created_at: datetime
+
+
+class SarifImportRequest(BaseModel):
+    project_id: str
+    asset_value: str = Field(default="repo://imported-sarif", min_length=1, max_length=512)
+    sarif: dict[str, Any]
 
 
 class FindingOut(BaseModel):
@@ -119,6 +191,18 @@ class FindingOut(BaseModel):
     endpoint_or_location: str
     source_severity: str
     severity: str
+    category: str = "Web & API"
+    priority: str = "P3"
+    triage_notes: str = ""
+    tags_json: list[str] = Field(default_factory=list)
+    assigned_to: str = "local-owner"
+    exploitability: str = "unknown"
+    risk_score: float = 0.0
+    risk_band: str = "Minimal"
+    scoring_version: str = "sentinel-risk/v1.0"
+    remediation_due_at: datetime | None = None
+    remediation_status: str = "Pending"
+    remediation_verified: bool = False
     confidence: str
     proof_status: str
     status: str
@@ -150,3 +234,51 @@ class ReportOut(BaseModel):
 
 class ExchangeCodeRequest(BaseModel):
     code: str = Field(min_length=16, max_length=256)
+
+
+class VerifyFixRequest(BaseModel):
+    note: str = Field(default="", max_length=2000)
+
+
+class NotificationPreferencesUpdate(BaseModel):
+    enabled_event_types: list[str] | None = None
+    min_severity: SeverityLiteral | None = None
+
+
+class ScheduleCreate(BaseModel):
+    project_id: str
+    scope_id: str
+    name: str = Field(min_length=1, max_length=128)
+    target: str = Field(min_length=1, max_length=512)
+    scenario: str = Field(default="standard", max_length=64)
+    frequency: Literal["once", "daily", "weekly"] = "daily"
+    next_run_at: datetime | None = None
+    adapter_id: str = Field(default="mock", max_length=64)
+
+
+class ScheduleUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=128)
+    enabled: bool | None = None
+    frequency: Literal["once", "daily", "weekly"] | None = None
+    scenario: str | None = Field(default=None, max_length=64)
+    next_run_at: datetime | None = None
+
+
+class ScheduleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: str
+    project_id: str
+    scope_id: str
+    name: str
+    adapter_id: str
+    target: str
+    scenario: str
+    frequency: str
+    enabled: bool
+    next_run_at: datetime | None
+    last_run_at: datetime | None
+    last_status: str
+    last_job_id: str | None
+    created_at: datetime
+    updated_at: datetime
+

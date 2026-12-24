@@ -5,6 +5,12 @@ Windows Job Objects provide process-tree termination on cancel/timeout and
 active-process / basic memory limits ONLY.
 They do NOT constitute filesystem, DPAPI, Credential Manager, or secret-store
 security isolation. Never describe this class as a security sandbox.
+
+Creation/Assignment Race Mitigation:
+On Windows, `WorkerSupervisor` spawns worker processes with `CREATE_SUSPENDED`,
+assigns the suspended process to the Job Object, and ONLY THEN calls
+`resume_main_thread(pid)`. If assignment fails, the suspended process is killed
+immediately before a single worker instruction executes.
 """
 
 from __future__ import annotations
@@ -14,12 +20,15 @@ import subprocess
 import sys
 from dataclasses import dataclass
 
+CREATE_SUSPENDED = 0x00000004
+
 
 @dataclass(frozen=True)
 class ContainmentStatus:
     platform: str
     job_object_available: bool
     is_security_sandbox: bool = False
+    suspended_assign_supported: bool = False
     note: str = (
         "Windows Job Objects provide resource/lifecycle containment only "
         "(process-tree kill, basic limits) — NOT filesystem or secret-store isolation."
@@ -32,6 +41,7 @@ def probe_job_object_support() -> ContainmentStatus:
             platform=sys.platform,
             job_object_available=False,
             is_security_sandbox=False,
+            suspended_assign_supported=False,
             note="Non-Windows host; Windows Job Objects unavailable.",
         )
     try:
@@ -41,14 +51,71 @@ def probe_job_object_support() -> ContainmentStatus:
             platform="win32",
             job_object_available=True,
             is_security_sandbox=False,
+            suspended_assign_supported=True,
         )
     except ImportError:
         return ContainmentStatus(
             platform="win32",
             job_object_available=False,
             is_security_sandbox=False,
+            suspended_assign_supported=False,
             note="pywin32 win32job module not installed.",
         )
+
+
+def resume_main_thread(pid: int) -> bool:
+    """Resume the main thread of a Windows process created with `CREATE_SUSPENDED`.
+
+    Uses `CreateToolhelp32Snapshot` to locate threads owned by `pid` and resumes them.
+    Returns True if at least one thread was resumed successfully.
+    """
+    if sys.platform != "win32":
+        return False
+
+    import ctypes
+    from ctypes import wintypes
+
+    TH32CS_SNAPTHREAD = 0x00000004
+    THREAD_SUSPEND_RESUME = 0x0002
+    INVALID_HANDLE_VALUE = ctypes.c_void_p(-1).value
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("cntUsage", wintypes.DWORD),
+            ("th32ThreadID", wintypes.DWORD),
+            ("th32OwnerProcessID", wintypes.DWORD),
+            ("tpBasePri", wintypes.LONG),
+            ("tpDeltaPri", wintypes.LONG),
+            ("dwFlags", wintypes.DWORD),
+        ]
+
+    kernel32 = ctypes.windll.kernel32
+    snapshot = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
+    if snapshot == INVALID_HANDLE_VALUE or not snapshot:
+        return False
+
+    resumed_any = False
+    try:
+        entry = THREADENTRY32()
+        entry.dwSize = ctypes.sizeof(THREADENTRY32)
+        if not kernel32.Thread32First(snapshot, ctypes.byref(entry)):
+            return False
+        while True:
+            if entry.th32OwnerProcessID == pid:
+                hthread = kernel32.OpenThread(THREAD_SUSPEND_RESUME, False, entry.th32ThreadID)
+                if hthread:
+                    try:
+                        prev_count = kernel32.ResumeThread(hthread)
+                        if prev_count != 0xFFFFFFFF:
+                            resumed_any = True
+                    finally:
+                        kernel32.CloseHandle(hthread)
+            if not kernel32.Thread32Next(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        kernel32.CloseHandle(snapshot)
+    return resumed_any
 
 
 class WindowsJobObject:
@@ -90,7 +157,7 @@ class WindowsJobObject:
         self._handle = handle
 
     def assign_process(self, proc: subprocess.Popen[bytes]) -> bool:
-        """Assign a running Popen process to this Job Object."""
+        """Assign a Popen process (preferably created with `CREATE_SUSPENDED`) to this Job Object."""
         if self._handle is None or sys.platform != "win32":
             return False
         import win32api

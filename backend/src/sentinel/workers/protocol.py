@@ -42,6 +42,8 @@ class RawAdapterFinding:
     remediation: str
     evidence_snippet: str
     raw_fields: dict[str, Any] = field(default_factory=dict)
+    category: str = "Web & API"
+    priority: str = "P3"
 
 
 @dataclass(frozen=True)

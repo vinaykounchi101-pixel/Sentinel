@@ -110,8 +110,12 @@ def test_p1_worker_ignores_cancel_is_force_terminated(client: TestClient, cli_he
     job_id = r.json()["id"]
     done = _wait_job(client, job_id, cli_headers, timeout=10.0)
     assert done["status"] == "TimedOut"
-    # Temp workspace cleaned up only after confirmed termination
-    assert not (app.state.settings.temp_workspace_root / job_id).exists()
+    # Temp workspace cleaned up in supervisor finally block after confirmed termination
+    temp_dir = app.state.settings.temp_workspace_root / job_id
+    cleanup_deadline = time.monotonic() + 2.0
+    while temp_dir.exists() and time.monotonic() < cleanup_deadline:
+        time.sleep(0.05)
+    assert not temp_dir.exists()
 
 
 def test_p1_worker_spawn_child_tree_terminated_on_cancel(client: TestClient, cli_headers: dict[str, str], app) -> None:
@@ -466,3 +470,43 @@ def test_p5_concurrent_token_init_and_diagnostics_no_secret(tmp_path: Path) -> N
     for t in tokens:
         assert t not in json.dumps(diag)
     assert atomic_write_protected_bytes(tmp_path / "atomic.bin", b"ok", require_acl=True) is True
+
+
+def test_p1_suspended_job_object_assign_failure_fails_closed(client: TestClient, cli_headers: dict[str, str]) -> None:
+    """If Job Object assignment fails on a suspended worker, fail closed before resuming."""
+    if sys.platform != "win32":
+        pytest.skip("Windows CREATE_SUSPENDED + Job Object test")
+    pid, sid = _setup_project_and_scope(client, cli_headers)
+    with patch("sentinel.workers.supervisor.WindowsJobObject.assign_process", return_value=False):
+        r = client.post(
+            "/api/v1/jobs",
+            json={
+                "project_id": pid,
+                "scope_id": sid,
+                "adapter_id": "mock",
+                "target": "http://127.0.0.1:18080/",
+                "options": {"scenario": "standard"},
+            },
+            headers=cli_headers,
+        )
+        assert r.status_code == 201
+        done = _wait_job(client, r.json()["id"], cli_headers, timeout=10.0)
+        assert done["status"] == "Failed"
+        assert "Job Object" in (done["error_message"] or "")
+
+
+def test_p2_enforcement_level_explicit_and_non_mock_gate() -> None:
+    policy = NetworkTargetPolicy(
+        allowed_targets=["https://app.example.com"],
+        dns_resolver=lambda _h, _p: ["93.184.216.34"],
+    )
+    res = policy.resolve_and_pin_target("https://app.example.com/")
+    assert res.enforcement_level == "pre_validation_only"
+    assert res.connection_time_enforced is False
+
+    # Mock adapters pass the Stage 1 gate
+    policy.require_connection_time_enforcer(adapter_is_mock=True, has_enforcing_transport=False)
+    # Non-mock adapters MUST fail closed without connection-time transport/proxy enforcement
+    with pytest.raises(ScopeViolationError):
+        policy.require_connection_time_enforcer(adapter_is_mock=False, has_enforcing_transport=False)
+

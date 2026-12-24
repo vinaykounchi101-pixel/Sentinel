@@ -75,3 +75,23 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   }
   return res.json() as Promise<T>;
 }
+
+export async function downloadReportExport(reportId: string, format: "json" | "html"): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/v1/reports/${reportId}/export?format=${format}`, {
+    method: "GET",
+    credentials: "include",
+    cache: "no-store",
+  });
+  if (!res.ok) {
+    throw new Error(`Export failed (HTTP ${res.status})`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `sentinel-report-${reportId.slice(0, 8)}.${format}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}

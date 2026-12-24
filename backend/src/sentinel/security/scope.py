@@ -62,6 +62,9 @@ class TargetValidationResult:
     port: int | None = None
     resolved_ips: tuple[str, ...] = ()
     pinned_ip: str | None = None
+    # Explicit Stage 1 boundary: control-plane pre-validation is NOT connection-time enforcement.
+    enforcement_level: str = "pre_validation_only"
+    connection_time_enforced: bool = False
 
 
 DnsResolver = Callable[[str, int | None], list[str]]
@@ -297,7 +300,14 @@ class NetworkTargetPolicy:
         self.dns_resolver = dns_resolver or default_dns_resolver
 
     def resolve_and_pin_target(self, target: str) -> TargetValidationResult:
-        """Resolve DNS once, validate every IP, and return a pinned target descriptor."""
+        """Resolve DNS once, validate every IP, and return a pre-validated descriptor.
+
+        IMPORTANT (Stage 2/3 Gate):
+        In Stage 1 this method performs **control-plane pre-validation only**
+        (`enforcement_level="pre_validation_only"`, `connection_time_enforced=False`).
+        Actual connection-time DNS pinning and redirect enforcement require either a
+        custom transport wrapper or an enforcing egress proxy for external scanners.
+        """
         return validate_target_for_scope(
             target,
             allowed_targets=self.allowed_targets,
@@ -306,6 +316,15 @@ class NetworkTargetPolicy:
             resolve_dns=True,
             dns_resolver=self.dns_resolver,
         )
+
+    @staticmethod
+    def require_connection_time_enforcer(*, adapter_is_mock: bool, has_enforcing_transport: bool = False) -> None:
+        """Mandatory Stage 2/3 gate: refuse non-mock network scanners without transport enforcement."""
+        if not adapter_is_mock and not has_enforcing_transport:
+            raise ScopeViolationError(
+                "Connection-time SSRF/DNS-pinning transport or egress proxy is required "
+                "before non-mock network adapters may execute (Stage 2/3 gate)."
+            )
 
     def assert_pinned_connection_unchanged(
         self,

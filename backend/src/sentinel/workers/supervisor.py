@@ -31,19 +31,27 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from sentinel.domain.enums import JobStatus
 from sentinel.domain.fingerprints import canonicalize_asset_key, compute_finding_fingerprint
+from sentinel.domain.risk_scoring import calculate_finding_risk
 from sentinel.infrastructure.artifacts import ArtifactStore
 from sentinel.infrastructure.orm import (
     AssetORM,
     AuditEventORM,
     EvidenceArtifactORM,
     FindingORM,
+    FindingStatusHistoryORM,
+    NotificationORM,
     ScannerAdapterORM,
     ScanJobORM,
     SourceFindingORM,
 )
 from sentinel.observability.logging import get_logger
 from sentinel.security.redaction import redact_exception_message, redact_text, redact_value
-from sentinel.workers.job_objects import WindowsJobObject, force_kill_process_tree
+from sentinel.workers.job_objects import (
+    CREATE_SUSPENDED,
+    WindowsJobObject,
+    force_kill_process_tree,
+    resume_main_thread,
+)
 from sentinel.workers.mock_adapter import MockScannerAdapter
 from sentinel.workers.protocol import JobExecutionResult, RawAdapterFinding, ScannerAdapter
 
@@ -382,25 +390,52 @@ class WorkerSupervisor:
                 "env": minimal_env,
             }
             if sys.platform == "win32":
-                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED
             else:
                 popen_kwargs["start_new_session"] = True
 
             try:
                 if sys.platform == "win32":
-                    try:
-                        job_object = WindowsJobObject(active_process_limit=8)
-                    except Exception:
-                        job_object = None
+                    job_object = WindowsJobObject(active_process_limit=8)
                 proc = subprocess.Popen(cmd, **popen_kwargs)
-                if job_object is not None and job_object.active:
-                    try:
-                        job_object.assign_process(proc)
-                    except Exception:
-                        # Continue with force_kill_process_tree fallback if assign fails
+                if sys.platform == "win32":
+                    assigned = job_object is not None and job_object.assign_process(proc)
+                    if not assigned:
+                        # Fail closed: kill the suspended process before any worker instruction executes
+                        proc.kill()
+                        proc.wait(timeout=5.0)
+                        if job_object is not None:
+                            job_object.close()
+                            job_object = None
+                        self._mark_terminal(
+                            job_id,
+                            JobStatus.FAILED,
+                            exit_code=1,
+                            error_message="Failed to assign suspended worker to Windows Job Object.",
+                        )
+                        return
+                    if not resume_main_thread(proc.pid):
+                        job_object.terminate(137)
+                        proc.wait(timeout=5.0)
                         job_object.close()
                         job_object = None
-            except OSError as start_exc:
+                        self._mark_terminal(
+                            job_id,
+                            JobStatus.FAILED,
+                            exit_code=1,
+                            error_message="Failed to resume contained worker main thread.",
+                        )
+                        return
+            except Exception as start_exc:
+                if proc is not None and proc.poll() is None:
+                    proc.kill()
+                    try:
+                        proc.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        pass
+                if job_object is not None:
+                    job_object.close()
+                    job_object = None
                 safe_err = redact_exception_message(start_exc)
                 self._mark_terminal(job_id, JobStatus.FAILED, exit_code=1, error_message=safe_err)
                 return
@@ -601,6 +636,8 @@ class WorkerSupervisor:
                     remediation=str(f["remediation"]),
                     evidence_snippet=str(f["evidence_snippet"]),
                     raw_fields=dict(f.get("raw_fields") or {}),
+                    category=str(f.get("category") or "Web & API"),
+                    priority=str(f.get("priority") or "P3"),
                 )
                 for f in payload.get("findings", [])
             ]
@@ -696,11 +733,13 @@ class WorkerSupervisor:
                     discovery_source=job.adapter_id,
                     first_seen=now,
                     last_seen=now,
+                    last_assessed_at=now,
                 )
                 db.add(asset)
                 db.flush()
             else:
                 asset.last_seen = now
+                asset.last_assessed_at = now
 
             created_findings = 0
             deduplicated_findings = 0
@@ -726,6 +765,14 @@ class WorkerSupervisor:
                 safe_raw = redact_value(raw_f.raw_fields)
 
                 if existing_finding is None:
+                    expl = calculate_finding_risk(
+                        severity=raw_f.source_severity,
+                        confidence=raw_f.confidence,
+                        status="Open",
+                        occurrence_count=1,
+                        asset_criticality=asset.criticality,
+                        asset_exposure=asset.exposure,
+                    )
                     finding = FindingORM(
                         project_id=job.project_id,
                         asset_id=asset.id,
@@ -739,9 +786,14 @@ class WorkerSupervisor:
                         endpoint_or_location=safe_endpoint,
                         source_severity=raw_f.source_severity,
                         severity=raw_f.source_severity,
+                        category=redact_text(raw_f.category or "Web & API")[:64],
+                        priority=raw_f.priority if raw_f.priority in {"P1", "P2", "P3", "P4"} else "P3",
                         confidence=raw_f.confidence,
                         proof_status=raw_f.proof_status,
                         status="Open",
+                        risk_score=expl.score,
+                        risk_band=expl.band,
+                        scoring_version=expl.scoring_version,
                         remediation=safe_remed,
                         evidence_snippet=safe_snippet,
                         is_mock=True,
@@ -751,6 +803,33 @@ class WorkerSupervisor:
                     )
                     db.add(finding)
                     db.flush()
+                    db.add(
+                        FindingStatusHistoryORM(
+                            finding_id=finding.id,
+                            previous_status=None,
+                            new_status="Open",
+                            actor="worker-supervisor",
+                            origin="automated",
+                            reason=f"Discovered by {job.adapter_id} assessment.",
+                            scan_job_id=job.id,
+                        )
+                    )
+                    if finding.severity in {"High", "Critical"}:
+                        dk = f"finding-high:{finding.id}:{job.id}"
+                        if db.scalar(select(NotificationORM).where(NotificationORM.dedup_key == dk)) is None:
+                            db.add(
+                                NotificationORM(
+                                    event_type="finding.new_high_critical",
+                                    severity=finding.severity,
+                                    title=f"New {finding.severity} finding: {safe_title[:120]}",
+                                    body=f"Detected at {safe_endpoint}",
+                                    project_id=job.project_id,
+                                    finding_id=finding.id,
+                                    scan_job_id=job.id,
+                                    dedup_key=dk,
+                                    is_read=False,
+                                )
+                            )
                     created_findings += 1
                 else:
                     finding = existing_finding
@@ -758,6 +837,48 @@ class WorkerSupervisor:
                     finding.latest_evidence_id = evidence.id
                     finding.evidence_snippet = safe_snippet
                     finding.occurrence_count += 1
+                    # Detect reopened finding if a previously Fixed issue recurs
+                    if finding.status == "Fixed":
+                        prev = finding.status
+                        finding.status = "Reopened"
+                        db.add(
+                            FindingStatusHistoryORM(
+                                finding_id=finding.id,
+                                previous_status=prev,
+                                new_status="Reopened",
+                                actor="worker-supervisor",
+                                origin="automated",
+                                reason=f"Rediscovered during assessment {job.id[:8]} (occurrence {finding.occurrence_count}).",
+                                scan_job_id=job.id,
+                            )
+                        )
+                        dk = f"finding-reopen:{finding.id}:{job.id}"
+                        if db.scalar(select(NotificationORM).where(NotificationORM.dedup_key == dk)) is None:
+                            db.add(
+                                NotificationORM(
+                                    event_type="finding.reopened",
+                                    severity=finding.severity,
+                                    title=f"Finding reopened: {finding.title[:120]}",
+                                    body=f"Rediscovered at {finding.endpoint_or_location} (occurrence {finding.occurrence_count}).",
+                                    project_id=job.project_id,
+                                    finding_id=finding.id,
+                                    scan_job_id=job.id,
+                                    dedup_key=dk,
+                                    is_read=False,
+                                )
+                            )
+                    expl = calculate_finding_risk(
+                        severity=finding.severity,
+                        confidence=finding.confidence,
+                        status=finding.status,
+                        occurrence_count=finding.occurrence_count,
+                        asset_criticality=asset.criticality,
+                        asset_exposure=asset.exposure,
+                        exploitability=finding.exploitability,
+                    )
+                    finding.risk_score = expl.score
+                    finding.risk_band = expl.band
+                    finding.scoring_version = expl.scoring_version
                     finding.last_seen = now
                     deduplicated_findings += 1
 

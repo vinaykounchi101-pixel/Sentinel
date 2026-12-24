@@ -76,10 +76,16 @@ All safely remediable findings across Priorities 1–6 were verified against bas
 
 | Suite | Command | Exit Code | Result |
 |---|---|---|---|
-| Backend pytest | `pytest -v -c backend/pyproject.toml backend/tests` | `0` | **35 passed, 0 failed, 1 benign warning** (`6.99s`) |
+| Backend pytest | `pytest -v -c backend/pyproject.toml backend/tests` | `0` | **37 passed, 0 failed, 1 benign warning** (`10.54s`) |
 | Alembic migrations | `upgrade head` → `downgrade base` → `upgrade head` (temp SQLite DB) | `0` | **PASS** |
 | Frontend typecheck + build | `npm.cmd run typecheck` + `npm.cmd run build` | `0` | **PASS** (`next@15.5.31`, `/` `6.43 kB`, `First Load JS 109 kB`) |
-| Live Browser + CLI E2E | `python scripts/verify_stage1_live.py` | `0` | **16/16 PASS** (`error: null`, processes cleanly terminated) |
+| Live Browser + CLI E2E | `python scripts/verify_stage1_live.py` | `0` | **16/16 PASS** (`error: null`; `frontend` exit `1` & `backend` exit `3`, both `forced_termination`) |
 | Secret-pattern source scan | Python regex scan of `backend/src/` | `0` | **0 hits** |
+
+### Final Closeout Addendum (2026-12-24, post-`befcbd3`)
+- **Job Object creation race closed:** `supervisor.py` spawns Windows workers with `CREATE_SUSPENDED`, calls `assign_process`, fails closed if assignment fails, and only then calls `resume_main_thread(pid)`.
+- **SSRF boundary explicit:** `TargetValidationResult` carries `enforcement_level="pre_validation_only"` and `connection_time_enforced=False`; `NetworkTargetPolicy.require_connection_time_enforcer` blocks non-mock network adapters lacking an enforcing transport/proxy.
+- **Shutdown evidence accurate:** `verify_stage1_live.py` attempts `CTRL_BREAK_EVENT`/`SIGTERM` first and honestly labels Windows fallback kills as `forced_termination` / `force_terminated` (never graceful).
+- **Stage 1 status:** **CLOSED** for mock-only foundation. Real scanner execution remains **DISABLED** pending owner isolation/egress decisions (`G-S3`).
 
 Baseline documentation (`docs/blueprint-v0.3.1/` and prior versions) and research archives were left untouched.

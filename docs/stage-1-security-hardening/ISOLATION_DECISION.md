@@ -11,7 +11,7 @@
 Sentinel executes mock worker jobs as **separately supervised child processes** (`sentinel.workers.runner_process`) under the current non-admin Windows user SID with:
 - `shell=False`, explicit argv array, `close_fds=True`, per-job `cwd`
 - Minimal explicit environment (`PATH`, `SYSTEMROOT`, `WINDIR`, `COMSPEC`, `PATHEXT`, `PYTHONPATH`, `PYTHONNOUSERSITE`, `TEMP`/`TMP`/`TMPDIR` pointed at the per-job workspace)
-- Windows Job Object containment (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`) with `taskkill /F /T /PID` fallback
+- Windows Job Object containment (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, `JOB_OBJECT_LIMIT_ACTIVE_PROCESS`) assigned **while the worker is `CREATE_SUSPENDED`**, resumed via `resume_main_thread(pid)` only after assignment succeeds (fails closed if assignment fails), with `taskkill /F /T /PID` fallback
 - Bounded execution time, bounded stdout/stderr byte capture, and confirmed termination before workspace cleanup
 
 ## 2. What Windows Job Objects Do and Do Not Protect

@@ -14,6 +14,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -78,6 +79,10 @@ class AssetORM(Base):
     canonical_key: Mapped[str] = mapped_column(String(600), nullable=False)
     discovery_source: Mapped[str] = mapped_column(String(64), default="manual", nullable=False)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    criticality: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False, index=True)
+    exposure: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False, index=True)
+    tags_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    last_assessed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     first_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
@@ -122,6 +127,8 @@ class ScanJobORM(Base):
     status: Mapped[str] = mapped_column(String(32), default="Queued", nullable=False, index=True)
     progress: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     initiated_via: Mapped[str] = mapped_column(String(32), default="api", nullable=False)  # web | cli | api
+    execution_mode: Mapped[str] = mapped_column(String(16), default="mock", nullable=False)  # mock | real
+    authorization_context_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     is_mock: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     tool_version: Mapped[str] = mapped_column(String(64), default="mock-1.0.0", nullable=False)
     rules_version: Mapped[str] = mapped_column(String(64), default="synthetic-v1", nullable=False)
@@ -174,6 +181,19 @@ class FindingORM(Base):
     endpoint_or_location: Mapped[str] = mapped_column(String(512), default="", nullable=False)
     source_severity: Mapped[str] = mapped_column(String(32), nullable=False)
     severity: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    category: Mapped[str] = mapped_column(String(64), default="Web & API", nullable=False, index=True)
+    priority: Mapped[str] = mapped_column(String(16), default="P3", nullable=False, index=True)
+    triage_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    tags_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    assigned_to: Mapped[str] = mapped_column(String(128), default="local-owner", nullable=False)
+    exploitability: Mapped[str] = mapped_column(String(24), default="unknown", nullable=False)
+    risk_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False, index=True)
+    risk_band: Mapped[str] = mapped_column(String(24), default="Minimal", nullable=False, index=True)
+    scoring_version: Mapped[str] = mapped_column(String(32), default="sentinel-risk/v1.0", nullable=False)
+    remediation_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    remediation_status: Mapped[str] = mapped_column(String(32), default="Pending", nullable=False)
+    remediation_verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    external_intel_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     confidence: Mapped[str] = mapped_column(String(32), default="Medium", nullable=False)
     proof_status: Mapped[str] = mapped_column(String(32), default="Heuristic", nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="Open", nullable=False, index=True)
@@ -185,6 +205,16 @@ class FindingORM(Base):
     last_seen: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     project: Mapped[ProjectORM] = relationship(back_populates="findings")
+
+
+class FindingCommentORM(Base):
+    __tablename__ = "finding_comments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True)
+    author: Mapped[str] = mapped_column(String(128), default="local-owner", nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
 
 class SourceFindingORM(Base):
@@ -211,7 +241,95 @@ class ReportORM(Base):
     format: Mapped[str] = mapped_column(String(16), default="json", nullable=False)
     title: Mapped[str] = mapped_column(String(256), nullable=False)
     summary_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    content_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class SecurityGateORM(Base):
+    __tablename__ = "security_gates"
+
+    gate_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    title: Mapped[str] = mapped_column(String(160), nullable=False)
+    mandatory: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), default="unverified", nullable=False)
+    reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    evidence_ref: Mapped[str] = mapped_column(String(256), default="", nullable=False)
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FindingStatusHistoryORM(Base):
+    __tablename__ = "finding_status_history"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    finding_id: Mapped[str] = mapped_column(ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True)
+    previous_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    new_status: Mapped[str] = mapped_column(String(32), nullable=False)
+    actor: Mapped[str] = mapped_column(String(128), default="local-owner", nullable=False)
+    origin: Mapped[str] = mapped_column(String(32), default="manual", nullable=False)  # manual | automated
+    reason: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    scan_job_id: Mapped[str | None] = mapped_column(ForeignKey("scan_jobs.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+
+
+class NotificationORM(Base):
+    __tablename__ = "notifications"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(32), default="Informational", nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(256), nullable=False)
+    body: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    project_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    finding_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
+    scan_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    dedup_key: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    is_read: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+
+
+class NotificationPreferenceORM(Base):
+    __tablename__ = "notification_preferences"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True, default="default")
+    enabled_event_types_json: Mapped[list[str]] = mapped_column(JSON, default=list, nullable=False)
+    min_severity: Mapped[str] = mapped_column(String(32), default="Informational", nullable=False)
+    external_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class AssessmentScheduleORM(Base):
+    __tablename__ = "assessment_schedules"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    scope_id: Mapped[str] = mapped_column(ForeignKey("scopes.id", ondelete="CASCADE"), nullable=False)
+    name: Mapped[str] = mapped_column(String(128), nullable=False)
+    adapter_id: Mapped[str] = mapped_column(String(64), default="mock", nullable=False)
+    target: Mapped[str] = mapped_column(String(512), nullable=False)
+    scenario: Mapped[str] = mapped_column(String(64), default="standard", nullable=False)
+    frequency: Mapped[str] = mapped_column(String(24), default="daily", nullable=False)  # once | daily | weekly
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_status: Mapped[str] = mapped_column(String(32), default="Never", nullable=False)
+    last_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class ScheduleRunORM(Base):
+    __tablename__ = "schedule_runs"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    schedule_id: Mapped[str] = mapped_column(
+        ForeignKey("assessment_schedules.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scan_job_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), default="Queued", nullable=False)
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AuditEventORM(Base):
