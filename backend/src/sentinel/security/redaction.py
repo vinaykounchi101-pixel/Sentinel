@@ -2,6 +2,7 @@
 
 Redacts secrets BEFORE persistent storage across:
 - Raw/original-format scanner outputs (including nested extracted-results)
+- Scan targets, asset URLs, and finding endpoints/locations
 - Normalized findings
 - Structured logs and audit events
 - Exception messages / tracebacks
@@ -49,7 +50,7 @@ SENSITIVE_KEY_NAMES = frozenset(
     }
 )
 
-# Regex patterns scrubbed inside any string (including extracted-results, curl-command, logs)
+# Regex patterns scrubbed inside any string (including URLs, extracted-results, curl-command, logs)
 _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # HTTP header lines (Set-Cookie, Cookie, Authorization, X-API-Key)
     (
@@ -63,10 +64,27 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
         re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9\-._~+/]+=*"),
         rf"\1{REDACTED}",
     ),
+    # Connection strings / URLs with embedded user:pass@host (including URL-encoded colon %3A)
+    (
+        re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://[^:/\s]+(?::|%3a))([^@\s]+)(@)"),
+        rf"\1{REDACTED}\3",
+    ),
+    # Secret URL query / fragment parameters (preserves non-sensitive params like page=2&sort=asc)
+    (
+        re.compile(
+            r"(?i)([?&#](?:session(?:_?id)?|sid|phpsessid|jsessionid|connect\.sid|csrftoken|csrf|"
+            r"auth(?:_?token)?|access_?token|refresh_?token|id_?token|api_?key|client_?secret|"
+            r"secret|password|passwd|pwd|token|launch(?:_?code)?|sig|signature|"
+            r"x-amz-signature|x-amz-credential|x-amz-security-token|jwt|key)=)([^&#\s\"')]+)"
+        ),
+        rf"\1{REDACTED}",
+    ),
     # Common key=value or cookie name=value strings (handles Nuclei extracted-results!)
     (
         re.compile(
-            r"(?i)\b(session(?:_?id)?|phpsessid|jsessionid|connect\.sid|csrftoken|auth_token|access_token|refresh_token|api_?key|secret|password|pwd|token)\s*=\s*['\"]?([^'\"\s;&,)]+)"
+            r"(?i)\b(session(?:_?id)?|phpsessid|jsessionid|connect\.sid|csrftoken|auth_token|"
+            r"access_token|refresh_token|id_token|api_?key|client_?secret|secret|password|passwd|pwd|token)"
+            r"\s*=\s*['\"]?([^'\"\s;&,)]+)"
         ),
         rf"\1={REDACTED}",
     ),
@@ -81,11 +99,6 @@ _SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), REDACTED),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), REDACTED),
     (re.compile(r"\bsk-[A-Za-z0-9\-_]{16,}\b"), REDACTED),
-    # Connection strings with embedded password: scheme://user:pass@host
-    (
-        re.compile(r"(?i)\b([a-z][a-z0-9+.\-]*://[^:/\s]+:)([^@\s]+)(@)"),
-        rf"\1{REDACTED}\3",
-    ),
     # JWTs (three base64url segments)
     (
         re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b"),

@@ -274,11 +274,23 @@ export default function SentinelHome() {
           adapter_id: "mock",
           target: assetTarget,
           initiated_via: "web",
-          options: { scenario: scanScenario, run_sync: scanScenario !== "slow", duration_seconds: 6 },
+          options: { scenario: scanScenario, duration_seconds: 6 },
         }),
       });
       setNotice(`Mock scan job ${job.id.slice(0, 8)} submitted (${job.status}).`);
       await refreshAll();
+      // Poll briefly until supervised worker reaches terminal state (for fast mock scenarios)
+      if (scanScenario !== "slow") {
+        for (let i = 0; i < 40; i += 1) {
+          await new Promise((r) => setTimeout(r, 250));
+          const updated = await apiRequest<ScanJob>(`/api/v1/jobs/${job.id}`);
+          if (["Succeeded", "Failed", "Cancelled", "TimedOut", "Interrupted"].includes(updated.status)) {
+            setNotice(`Mock scan job ${job.id.slice(0, 8)} finished (${updated.status}).`);
+            break;
+          }
+        }
+        await refreshAll();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to launch mock scan.");
     }

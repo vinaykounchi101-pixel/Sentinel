@@ -22,7 +22,7 @@ from sentinel.infrastructure.orm import (
     ScopeORM,
 )
 from sentinel.security.redaction import redact_text, redact_value
-from sentinel.security.scope import validate_target_for_scope
+from sentinel.security.scope import NetworkTargetPolicy, validate_target_for_scope
 
 
 def _audit(
@@ -120,14 +120,16 @@ def create_scope(
     if not authorization_basis.strip():
         raise ValueError("Authorization basis attestation is required.")
 
+    safe_allowed = [redact_text(t.strip()) for t in allowed_targets if t.strip()]
+    safe_excluded = [redact_text(t.strip()) for t in excluded_targets if t.strip()]
     scope = ScopeORM(
         project_id=project_id,
-        name=name.strip(),
-        allowed_targets=[t.strip() for t in allowed_targets if t.strip()],
-        excluded_targets=[t.strip() for t in excluded_targets if t.strip()],
+        name=redact_text(name.strip()),
+        allowed_targets=safe_allowed,
+        excluded_targets=safe_excluded,
         allow_private_local_lab=allow_private_local_lab,
         authorization_basis=redact_text(authorization_basis.strip()),
-        attested_by=attested_by.strip() or "local-owner",
+        attested_by=redact_text(attested_by.strip() or "local-owner"),
     )
     db.add(scope)
     db.flush()
@@ -159,7 +161,8 @@ def create_asset(
     project = db.get(ProjectORM, project_id)
     if project is None:
         raise LookupError("Project not found.")
-    canonical = canonicalize_asset_key(asset_type, value)
+    safe_value = redact_text(value.strip())
+    canonical = canonicalize_asset_key(asset_type, safe_value)
     existing = db.scalar(
         select(AssetORM).where(AssetORM.project_id == project_id, AssetORM.canonical_key == canonical)
     )
@@ -172,9 +175,9 @@ def create_asset(
     asset = AssetORM(
         project_id=project_id,
         asset_type=asset_type,
-        value=value.strip(),
+        value=safe_value,
         canonical_key=canonical,
-        discovery_source=discovery_source,
+        discovery_source=redact_text(discovery_source),
     )
     db.add(asset)
     db.flush()
@@ -184,7 +187,7 @@ def create_asset(
         resource_type="asset",
         resource_id=asset.id,
         project_id=project_id,
-        details={"asset_type": asset_type, "value": value.strip()},
+        details={"asset_type": asset_type, "value": safe_value},
     )
     db.commit()
     db.refresh(asset)
@@ -218,29 +221,32 @@ def prepare_scan_job(
             f"Adapter {adapter_id!r} is disabled in Stage 1. Only 'mock' adapter is allowed."
         )
 
-    # Strict scope + SSRF/private/metadata IP enforcement (SRS-PROJ-004/005, SRS-NFR-SEC-006)
-    validate_target_for_scope(
-        target,
+    # Strict scope + DNS + SSRF/private/metadata IP enforcement (SRS-PROJ-004/005, SRS-NFR-SEC-006)
+    policy = NetworkTargetPolicy(
         allowed_targets=list(scope.allowed_targets),
         excluded_targets=list(scope.excluded_targets),
         allow_private_local_lab=scope.allow_private_local_lab,
-        resolve_dns=False,
     )
+    # Validate raw target in memory first; redact BEFORE persisting to DB/audit.
+    policy.resolve_and_pin_target(target)
+    safe_target = redact_text(target.strip())
 
     merged_options: dict[str, Any] = {}
     if profile_id:
         profile = db.get(ScanProfileORM, profile_id)
         if profile:
-            merged_options.update(profile.options_json or {})
+            merged_options.update(redact_value(profile.options_json or {}))
     if options:
         merged_options.update(redact_value(options))
+    # Never persist or honor user-controlled synchronous execution flags
+    merged_options.pop("run_sync", None)
 
     job = ScanJobORM(
         project_id=project_id,
         scope_id=scope_id,
         profile_id=profile_id,
         adapter_id=adapter_id,
-        target=target.strip(),
+        target=safe_target,
         status="Queued",
         progress=0,
         initiated_via=initiated_via,
@@ -319,7 +325,7 @@ def create_report(db: Session, *, project_id: str, scan_job_id: str | None, titl
         scan_job_id=scan_job_id,
         format=fmt,
         title=redact_text(title.strip()),
-        summary_json=summary,
+        summary_json=redact_value(summary),
     )
     db.add(report)
     db.flush()

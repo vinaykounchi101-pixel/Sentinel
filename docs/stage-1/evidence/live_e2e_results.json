@@ -1,5 +1,5 @@
 {
-  "executed_at": "2026-12-23T22:11:22.214121+00:00",
+  "executed_at": "2026-12-24T12:42:34.669790+00:00",
   "checks": {
     "servers_started": "PASS",
     "b2_launcher_issued_code": "PASS",
@@ -24,5 +24,18 @@
     "docs\\stage-1\\evidence\\03_scans_web.png",
     "docs\\stage-1\\evidence\\04_findings_ui.png",
     "docs\\stage-1\\evidence\\05_scans_after_refresh_cli_parity.png"
-  ]
+  ],
+  "processes": {
+    "frontend": {
+      "started": true,
+      "returncode": 1,
+      "state": "terminated"
+    },
+    "backend": {
+      "started": true,
+      "returncode": 1,
+      "state": "terminated"
+    }
+  },
+  "error": null
 }

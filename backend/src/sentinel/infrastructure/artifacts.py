@@ -9,7 +9,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sentinel.security.paths import apply_current_user_only_acl, resolve_within_root
+from sentinel.security.paths import (
+    apply_current_user_only_acl,
+    atomic_write_protected_bytes,
+    resolve_within_root,
+)
 from sentinel.security.redaction import redact_value
 
 
@@ -26,20 +30,28 @@ class StoredArtifact:
 class ArtifactStore:
     """Stores ONLY Tier 1 Redacted Original-Format scanner output by default."""
 
-    def __init__(self, *, artifacts_root: Path, temp_root: Path, max_output_bytes: int = 2_097_152) -> None:
+    def __init__(
+        self,
+        *,
+        artifacts_root: Path,
+        temp_root: Path,
+        max_output_bytes: int = 2_097_152,
+        require_acl: bool = True,
+    ) -> None:
         self.artifacts_root = artifacts_root
         self.temp_root = temp_root
         self.max_output_bytes = max_output_bytes
+        self.require_acl = require_acl
         self.artifacts_root.mkdir(parents=True, exist_ok=True)
         self.temp_root.mkdir(parents=True, exist_ok=True)
-        apply_current_user_only_acl(self.artifacts_root)
-        apply_current_user_only_acl(self.temp_root)
+        apply_current_user_only_acl(self.artifacts_root, required=self.require_acl)
+        apply_current_user_only_acl(self.temp_root, required=self.require_acl)
 
     def create_job_temp_dir(self, job_id: str) -> Path:
         """Create a unique user-DACL per-job temporary workspace off C:."""
         temp_dir = resolve_within_root(self.temp_root, job_id)
         temp_dir.mkdir(parents=True, exist_ok=True)
-        apply_current_user_only_acl(temp_dir)
+        apply_current_user_only_acl(temp_dir, required=self.require_acl)
         return temp_dir
 
     def delete_job_temp_dir(self, job_id: str) -> bool:
@@ -77,8 +89,7 @@ class ArtifactStore:
             )
         filename = f"{job_id}.redacted.json"
         dest = resolve_within_root(self.artifacts_root, filename)
-        dest.write_bytes(encoded)
-        apply_current_user_only_acl(dest)
+        atomic_write_protected_bytes(dest, encoded, require_acl=self.require_acl)
         return StoredArtifact(
             relative_path=filename,
             size_bytes=len(encoded),

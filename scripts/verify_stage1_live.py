@@ -33,17 +33,32 @@ API_PORT = 8000
 WEB_PORT = 3000
 
 
-def _wait_http(url: str, timeout: float = 30.0) -> None:
+def _wait_backend_ready(url: str, timeout: float = 30.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             r = httpx.get(url, timeout=2.0, trust_env=False)
-            if r.status_code < 500:
+            if r.status_code == 200:
+                data = r.json()
+                if data.get("status") == "ok" and data.get("allow_real_scanners") is False:
+                    return
+        except Exception:
+            pass
+        time.sleep(0.3)
+    raise TimeoutError(f"Sentinel backend at {url} did not return valid ready response within {timeout}s")
+
+
+def _wait_frontend_ready(url: str, timeout: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            r = httpx.get(url, timeout=2.0, trust_env=False)
+            if r.status_code == 200 and "Sentinel" in r.text:
                 return
         except Exception:
             pass
         time.sleep(0.3)
-    raise TimeoutError(f"Server at {url} did not become ready within {timeout}s")
+    raise TimeoutError(f"Sentinel frontend at {url} did not serve expected UI within {timeout}s")
 
 
 def main() -> int:
@@ -51,6 +66,8 @@ def main() -> int:
         "executed_at": datetime.now(timezone.utc).isoformat(),
         "checks": {},
         "screenshots": [],
+        "processes": {},
+        "error": None,
     }
     backend_proc: subprocess.Popen[str] | None = None
     frontend_proc: subprocess.Popen[str] | None = None
@@ -113,8 +130,8 @@ def main() -> int:
                 errors="replace",
             )
 
-            _wait_http(f"{API_URL}/health", timeout=30.0)
-            _wait_http(f"{WEB_URL}/", timeout=30.0)
+            _wait_backend_ready(f"{API_URL}/health", timeout=30.0)
+            _wait_frontend_ready(f"{WEB_URL}/", timeout=30.0)
             results["checks"]["servers_started"] = "PASS"
 
             # Mint one-time B1 launch code using live B2 launcher flow
@@ -220,6 +237,7 @@ def main() -> int:
                     [str(VENV_PY), "-m", "sentinel_cli.cli", "projects"],
                     env=cli_env,
                     text=True,
+                    timeout=30,
                 )
                 projects_json = json.loads(proj_out)
                 proj_id = projects_json[0]["id"]
@@ -247,6 +265,7 @@ def main() -> int:
                     ],
                     env=cli_env,
                     text=True,
+                    timeout=45,
                 )
                 cli_job = json.loads(cli_scan_out)
                 results["checks"]["07_cli_mock_scan"] = "PASS" if cli_job["status"] == "Succeeded" else "FAIL"
@@ -256,6 +275,7 @@ def main() -> int:
                     [str(VENV_PY), "-m", "sentinel_cli.cli", "jobs"],
                     env=cli_env,
                     text=True,
+                    timeout=30,
                 )
                 all_jobs = json.loads(jobs_out)
                 via_set = {j["initiated_via"] for j in all_jobs}
@@ -287,22 +307,36 @@ def main() -> int:
                 results["checks"]["live_bad_origin_rejected"] = "PASS" if bad_origin.status_code == 403 else f"FAIL ({bad_origin.status_code})"
 
                 browser.close()
-                out_json = EVIDENCE_DIR / "live_e2e_results.json"
-                out_json.write_text(json.dumps(results, indent=2), encoding="utf-8")
-                print(json.dumps(results, indent=2), flush=True)
+        except Exception as exc:
+            results["error"] = f"{type(exc).__name__}: {exc}"
+            results["checks"]["unhandled_e2e_exception"] = f"FAIL ({type(exc).__name__})"
         finally:
-            for proc in (frontend_proc, backend_proc):
-                if proc is not None and proc.poll() is None:
+            proc_states: dict[str, dict[str, object]] = {}
+            for name, proc in (("frontend", frontend_proc), ("backend", backend_proc)):
+                if proc is None:
+                    proc_states[name] = {"started": False, "returncode": None, "state": "not_started"}
+                    continue
+                if proc.poll() is None:
                     proc.terminate()
                     try:
-                        proc.wait(timeout=3)
+                        proc.wait(timeout=5)
+                        state = "terminated"
                     except subprocess.TimeoutExpired:
                         proc.kill()
+                        proc.wait(timeout=5)
+                        state = "killed"
+                else:
+                    state = "exited_prior"
+                proc_states[name] = {"started": True, "returncode": proc.returncode, "state": state}
+            results["processes"] = proc_states
             backend_log_file.close()
             frontend_log_file.close()
+            out_json = EVIDENCE_DIR / "live_e2e_results.json"
+            out_json.write_text(json.dumps(results, indent=2), encoding="utf-8")
+            print(json.dumps(results, indent=2), flush=True)
 
     failed = [k for k, v in results["checks"].items() if v != "PASS"]
-    return 1 if failed else 0
+    return 1 if failed or results.get("error") else 0
 
 
 if __name__ == "__main__":

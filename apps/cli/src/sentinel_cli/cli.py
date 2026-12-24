@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -143,14 +144,26 @@ def mock_scan(
         "adapter_id": "mock",
         "target": target,
         "initiated_via": "cli",
-        "options": {"scenario": scenario, "run_sync": run_sync},
+        "options": {"scenario": scenario},
     }
     with _client(ctx.obj["api_url"], ctx.obj["token_file"]) as client:
         resp = client.post("/api/v1/jobs", json=payload)
         if resp.status_code >= 400:
-            click.echo(resp.text, err=True)
+            click.echo(f"Request failed with HTTP {resp.status_code}", err=True)
             sys.exit(1)
-        click.echo(json.dumps(resp.json(), indent=2))
+        job = resp.json()
+        if run_sync:
+            deadline = time.monotonic() + 30.0
+            while time.monotonic() < deadline:
+                poll = client.get(f"/api/v1/jobs/{job['id']}")
+                if poll.status_code >= 400:
+                    click.echo(f"Polling failed with HTTP {poll.status_code}", err=True)
+                    sys.exit(1)
+                job = poll.json()
+                if job.get("status") in {"Succeeded", "Failed", "Cancelled", "TimedOut", "Interrupted"}:
+                    break
+                time.sleep(0.15)
+        click.echo(json.dumps(job, indent=2))
 
 
 if __name__ == "__main__":

@@ -93,3 +93,20 @@ Full report: `workers/isolation_harness/ISO_FEASIBILITY_RESULTS.md` & `iso_feasi
   - **Real Scanner Execution (`Nuclei`, `OWASP ZAP`, `Semgrep`, `Trivy`, `Nmap`):** **DO NOT ENABLE YET.** Keep `allow_real_scanners=false` until the project owner explicitly decides between: (1) prototyping a `CreateRestrictedToken`/AppContainer sandbox (`ISO-08`), (2) explicitly accepting same-user residual risk for checksum-verified first-party adapters only, or (3) requiring WSL2/VM/container isolation for scanner execution.
 
 All prior documentation baselines (`v0.1`, `v0.2`, `v0.3`, `v0.3.1`) and research archives remain untouched.
+
+---
+
+## Addendum — Stage 1 Security Hardening Milestone (2026-12-24)
+
+A focused security-hardening pass was completed against baseline commit `f6941e6ad54a318529832a9ed7049a673fc4df7e` (mock adapters only; `allow_real_scanners=false` enforced throughout):
+
+- **Worker supervision (P1):** Replaced thread-based execution with separately supervised child processes (`sentinel.workers.runner_process`), `WindowsJobObject` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), minimal env, `close_fds=True`, bounded real-time `read1` output cap, confirmed termination prior to temp cleanup, and `supervisor.shutdown()` on backend exit.
+- **SSRF / DNS / redirects (P2):** Enabled DNS resolution in `prepare_scan_job`, added alternate IPv4 parsing and expanded metadata blocklists, and added `NetworkTargetPolicy` with DNS pinning and redirect-hop revalidation.
+- **Redaction (P3):** Expanded URL credential/query/fragment redaction and ensured targets, scopes, assets, finding endpoints, reports, and audit records are redacted before persistence.
+- **Request body limits (P4):** Rewrote `LocalApiSecurityMiddleware` as pure ASGI middleware enforcing actual received byte counts across chunked/streamed/spoofed/conflicting `Content-Length` requests before handlers execute.
+- **Fail-safe storage (P5):** Fail-closed ACL (`SetNamedSecurityInfo`) and DPAPI protection (removed silent Windows plaintext fallback), atomic protected writes, concurrent init lock, and existing-file ACL verification.
+- **Additional hardening (P6):** Removed user-controlled `run_sync` from the API, sanitized launcher/CLI errors, added `referrer: "no-referrer"`, and hardened `scripts/verify_stage1_live.py` (always-written evidence JSON, process exit states, bounded timeouts, strict readiness checks).
+
+**Hardening verification results:** `35/35` backend pytest passed (`6.99s`), Alembic `upgrade → downgrade → upgrade` passed (exit `0`), frontend `typecheck` + `build` passed (exit `0`), live Playwright Chrome + CLI E2E passed (`16/16`), secret pattern scan returned `0` hits.  
+**Full deliverables:** `docs/stage-1-security-hardening/` (`SECURITY_HARDENING_REPORT.md`, `SECURITY_TEST_MATRIX.md`, `ISOLATION_DECISION.md`, `REMAINING_RISKS.md`).  
+**Real scanner execution remains disabled** pending owner decisions on `ISO-01`/`ISO-02`/`ISO-05`/`ISO-08`.

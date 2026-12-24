@@ -34,7 +34,9 @@ def request_launch_code_via_b2(api_url: str, token_file: Path, port: int) -> str
     ) as client:
         resp = client.post("/api/v1/auth/local/issue-launch-code")
         if resp.status_code >= 400:
-            raise RuntimeError(f"issue-launch-code failed ({resp.status_code}): {resp.text}")
+            raise RuntimeError(
+                f"issue-launch-code failed with HTTP {resp.status_code} (response body redacted)."
+            )
         return str(resp.json()["launch_code"])
 
 

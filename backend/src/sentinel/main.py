@@ -77,6 +77,7 @@ def create_app(settings: Settings | None = None, *, extra_allowed_hosts: set[str
                 },
             )
         yield
+        supervisor.shutdown(timeout_seconds=5.0)
         auth_manager.revoke_all()
         engine.dispose()
 

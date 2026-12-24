@@ -164,6 +164,7 @@ def system_status(
         "allow_real_scanners": settings.allow_real_scanners,
         "telemetry_enabled": settings.telemetry_enabled,
         "cli_auth_protection": auth_mgr.cli_protection_mode,
+        "cli_protection_diagnostics": auth_mgr.protection_diagnostics(),
         "evidence_policy": "redacted_only_default",
         "containment": {
             "platform": containment.platform,
@@ -384,8 +385,8 @@ def create_job(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    run_sync = bool(payload.options.get("run_sync", False))
-    request.app.state.supervisor.submit_job(job.id, run_sync=run_sync)
+    # Never honor user-controlled synchronous worker execution in API paths.
+    request.app.state.supervisor.submit_job(job.id, run_sync=False)
     db.refresh(job)
     return job
 

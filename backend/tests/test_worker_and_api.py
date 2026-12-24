@@ -49,12 +49,25 @@ def test_real_scanner_execution_blocked(client: TestClient, cli_headers: dict[st
         assert resp.status_code == 403
 
 
+def _wait_for_job(client: TestClient, job_id: str, cli_headers: dict[str, str], timeout: float = 15.0) -> dict:
+    deadline = time.monotonic() + timeout
+    last = {}
+    while time.monotonic() < deadline:
+        resp = client.get(f"/api/v1/jobs/{job_id}", headers=cli_headers)
+        assert resp.status_code == 200
+        last = resp.json()
+        if last["status"] in {"Succeeded", "Failed", "Cancelled", "TimedOut", "Interrupted"}:
+            return last
+        time.sleep(0.05)
+    return last
+
+
 def test_mock_scan_redaction_dedup_status_transitions_and_dashboard(
     client: TestClient, cli_headers: dict[str, str], app
 ) -> None:
     project_id, scope_id = _setup_project_and_scope(client, cli_headers)
 
-    # First run (canary_secret) — creates findings & redacted Tier 1 artifact
+    # First run (canary_secret) — creates findings & redacted Tier 1 artifact (async supervised worker)
     j1 = client.post(
         "/api/v1/jobs",
         json={
@@ -63,12 +76,12 @@ def test_mock_scan_redaction_dedup_status_transitions_and_dashboard(
             "adapter_id": "mock",
             "target": "http://127.0.0.1:18080/",
             "initiated_via": "web",
-            "options": {"scenario": "canary_secret", "run_sync": True},
+            "options": {"scenario": "canary_secret"},
         },
         headers=cli_headers,
     )
     assert j1.status_code == 201
-    job1 = j1.json()
+    job1 = _wait_for_job(client, j1.json()["id"], cli_headers)
     assert job1["status"] == "Succeeded"
     assert job1["is_mock"] is True
 
@@ -94,11 +107,13 @@ def test_mock_scan_redaction_dedup_status_transitions_and_dashboard(
             "adapter_id": "mock",
             "target": "http://127.0.0.1:18080/",
             "initiated_via": "cli",
-            "options": {"scenario": "standard", "run_sync": True},
+            "options": {"scenario": "standard"},
         },
         headers=cli_headers,
     )
     assert j2.status_code == 201
+    job2 = _wait_for_job(client, j2.json()["id"], cli_headers)
+    assert job2["status"] == "Succeeded"
     findings = client.get(f"/api/v1/findings?project_id={project_id}", headers=cli_headers).json()
     assert len(findings) == 3  # MOCK-HDR-001, MOCK-HDR-002, MOCK-SEC-999
     hdr1 = next(f for f in findings if f["source_rule_id"] == "MOCK-HDR-001")
@@ -124,28 +139,30 @@ def test_mock_scan_fail_oversized_and_cancel(client: TestClient, cli_headers: di
     project_id, scope_id = _setup_project_and_scope(client, cli_headers)
 
     # Fail scenario
-    fail_job = client.post(
+    fail_resp = client.post(
         "/api/v1/jobs",
         json={
             "project_id": project_id, "scope_id": scope_id, "adapter_id": "mock",
             "target": "http://127.0.0.1:18080/",
-            "options": {"scenario": "fail", "run_sync": True},
+            "options": {"scenario": "fail"},
         },
         headers=cli_headers,
     ).json()
+    fail_job = _wait_for_job(client, fail_resp["id"], cli_headers)
     assert fail_job["status"] == "Failed"
     assert fail_job["exit_code"] == 1
 
     # Oversized output resource limit scenario
-    big_job = client.post(
+    big_resp = client.post(
         "/api/v1/jobs",
         json={
             "project_id": project_id, "scope_id": scope_id, "adapter_id": "mock",
             "target": "http://127.0.0.1:18080/",
-            "options": {"scenario": "oversized", "run_sync": True},
+            "options": {"scenario": "oversized"},
         },
         headers=cli_headers,
     ).json()
+    big_job = _wait_for_job(client, big_resp["id"], cli_headers)
     assert big_job["status"] == "Failed"
     assert "exceeds configured limit" in (big_job["error_message"] or "")
 
@@ -155,19 +172,15 @@ def test_mock_scan_fail_oversized_and_cancel(client: TestClient, cli_headers: di
         json={
             "project_id": project_id, "scope_id": scope_id, "adapter_id": "mock",
             "target": "http://127.0.0.1:18080/",
-            "options": {"scenario": "slow", "duration_seconds": 5.0, "run_sync": False},
+            "options": {"scenario": "slow", "duration_seconds": 10.0},
         },
         headers=cli_headers,
     ).json()
-    time.sleep(0.15)
+    time.sleep(0.35)
     cancel_resp = client.post(f"/api/v1/jobs/{slow['id']}/cancel", headers=cli_headers)
     assert cancel_resp.status_code == 200
-    for _ in range(30):
-        status = client.get(f"/api/v1/jobs/{slow['id']}", headers=cli_headers).json()["status"]
-        if status in {"Cancelled", "Succeeded", "Failed", "TimedOut"}:
-            break
-        time.sleep(0.05)
-    assert status == "Cancelled"
+    done = _wait_for_job(client, slow["id"], cli_headers)
+    assert done["status"] == "Cancelled"
 
     # Health stays 200 OK after failures/cancels
     assert client.get("/health").status_code == 200

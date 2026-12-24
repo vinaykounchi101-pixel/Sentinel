@@ -6,10 +6,10 @@ Implements:
   in-memory CSRF nonce header, expiry, revocation, and multi-instance isolation.
 - Option B2 (CLI): Windows current-user-only DACL + DPAPI-encrypted runtime
   token file under `%DATA_DIR%/instances/<instance_id>/runtime.token`.
+  Fail-closed: never silently downgrades DPAPI to plaintext on Windows when
+  `require_dpapi=True`, and fails closed if required ACL setup fails.
 
 Explicit Security Caveat (v0.3.1):
-- Neither B1 nor B2 is considered proven until Stage 1 tests (`B1-T1..B1-T8`,
-  `B2-T1`) pass and are reviewed.
 - B2 does NOT protect against malicious processes running under the SAME
   Windows user SID.
 """
@@ -25,12 +25,22 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
-from sentinel.security.paths import apply_current_user_only_acl
+from sentinel.security.paths import (
+    SecurityStorageError,
+    apply_current_user_only_acl,
+    atomic_write_protected_bytes,
+    verify_current_user_only_acl,
+)
 
 
-def _dpapi_protect(data: bytes) -> bytes:
-    """Encrypt bytes using Windows DPAPI CurrentUser scope when available."""
+def _dpapi_protect(data: bytes, *, require_dpapi: bool = True) -> bytes:
+    """Encrypt bytes using Windows DPAPI CurrentUser scope.
+
+    Fail-closed on Windows when `require_dpapi=True`: raises `SecurityStorageError`
+    rather than silently downgrading to plaintext.
+    """
     if sys.platform != "win32":
         return b"PLAIN_NON_WIN:" + data
     try:
@@ -38,19 +48,27 @@ def _dpapi_protect(data: bytes) -> bytes:
 
         blob = win32crypt.CryptProtectData(data, "SentinelLocalCliToken", None, None, None, 0)
         return b"DPAPI:" + blob
-    except Exception:
+    except Exception as exc:
+        if require_dpapi:
+            raise SecurityStorageError(
+                f"Windows DPAPI protection failed (plaintext fallback forbidden): {type(exc).__name__}: {exc}"
+            ) from exc
         return b"PLAIN_FALLBACK:" + data
 
 
-def _dpapi_unprotect(blob: bytes) -> bytes:
+def _dpapi_unprotect(blob: bytes, *, require_dpapi: bool = True) -> bytes:
     if blob.startswith(b"DPAPI:") and sys.platform == "win32":
         import win32crypt
 
         _, decrypted = win32crypt.CryptUnprotectData(blob[len(b"DPAPI:") :], None, None, None, 0)
         return decrypted
     if blob.startswith(b"PLAIN_NON_WIN:"):
+        if sys.platform == "win32" and require_dpapi:
+            raise SecurityStorageError("Non-DPAPI token envelope rejected on Windows.")
         return blob[len(b"PLAIN_NON_WIN:") :]
     if blob.startswith(b"PLAIN_FALLBACK:"):
+        if sys.platform == "win32" and require_dpapi:
+            raise SecurityStorageError("Plaintext fallback token envelope rejected (DPAPI required).")
         return blob[len(b"PLAIN_FALLBACK:") :]
     raise ValueError("Unrecognized token file envelope format.")
 
@@ -83,6 +101,8 @@ class LocalAuthManager:
         launch_code_ttl_seconds: int = 60,
         session_ttl_seconds: int = 28_800,
         token_file_enabled: bool = True,
+        require_dpapi: bool = True,
+        require_acl: bool = True,
     ) -> None:
         self.instance_id = instance_id
         self.port = port
@@ -90,16 +110,20 @@ class LocalAuthManager:
         self.launch_code_ttl_seconds = launch_code_ttl_seconds
         self.session_ttl_seconds = session_ttl_seconds
         self.token_file_enabled = token_file_enabled
+        self.require_dpapi = require_dpapi
+        self.require_acl = require_acl
 
         self._lock = threading.Lock()
+        self._token_init_lock = threading.Lock()
         self._launch_codes: dict[str, _LaunchCode] = {}
         self._sessions: dict[str, LocalSession] = {}
         self._cli_token_digest: bytes | None = None
         self._cli_protection_mode: str = "disabled"
+        self._acl_applied: bool = False
+        self._dpapi_active: bool = False
 
     @property
     def cookie_name(self) -> str:
-        # Port/instance-scoped cookie name prevents multi-instance collision (ADR-0003 B1-T6)
         return f"sentinel_session_{self.port}"
 
     @staticmethod
@@ -107,34 +131,63 @@ class LocalAuthManager:
         return hashlib.sha256(raw.encode("utf-8")).digest()
 
     def initialize_cli_token(self) -> str:
-        """Generate a >=256-bit CSPRNG CLI bearer token and persist it with ACL + DPAPI."""
-        raw_token = secrets.token_urlsafe(32)
-        with self._lock:
-            self._cli_token_digest = self._hash_token(raw_token)
+        """Generate a >=256-bit CSPRNG CLI bearer token and persist atomically with ACL + DPAPI."""
+        with self._token_init_lock:
+            raw_token = secrets.token_urlsafe(32)
+            with self._lock:
+                self._cli_token_digest = self._hash_token(raw_token)
 
-        if self.token_file_enabled:
-            self.token_path.parent.mkdir(parents=True, exist_ok=True)
-            apply_current_user_only_acl(self.token_path.parent)
-            protected = _dpapi_protect(raw_token.encode("utf-8"))
-            encoded = base64.b64encode(protected)
-            self.token_path.write_bytes(encoded)
-            apply_current_user_only_acl(self.token_path)
-            self._cli_protection_mode = (
-                "dpapi+user_dacl" if protected.startswith(b"DPAPI:") else "user_dacl_only"
-            )
-        return raw_token
+            if self.token_file_enabled:
+                self.token_path.parent.mkdir(parents=True, exist_ok=True)
+                apply_current_user_only_acl(self.token_path.parent, required=self.require_acl)
+                protected = _dpapi_protect(raw_token.encode("utf-8"), require_dpapi=self.require_dpapi)
+                encoded = base64.b64encode(protected)
+                acl_ok = atomic_write_protected_bytes(
+                    self.token_path,
+                    encoded,
+                    require_acl=self.require_acl,
+                )
+                self._acl_applied = acl_ok
+                self._dpapi_active = protected.startswith(b"DPAPI:")
+                if self._dpapi_active and acl_ok:
+                    self._cli_protection_mode = "dpapi+user_dacl"
+                elif self._dpapi_active:
+                    self._cli_protection_mode = "dpapi_only"
+                elif acl_ok:
+                    self._cli_protection_mode = "user_dacl_only"
+                else:
+                    self._cli_protection_mode = "unprotected"
+            return raw_token
 
     @property
     def cli_protection_mode(self) -> str:
         return self._cli_protection_mode
 
+    def protection_diagnostics(self) -> dict[str, Any]:
+        """Return non-secret protection posture diagnostics."""
+        return {
+            "mode": self._cli_protection_mode,
+            "platform": sys.platform,
+            "dpapi_active": self._dpapi_active,
+            "acl_applied": self._acl_applied,
+            "require_dpapi": self.require_dpapi,
+            "require_acl": self.require_acl,
+            "token_file_enabled": self.token_file_enabled,
+        }
+
     def read_cli_token_from_file(self) -> str:
-        """Read and decrypt the B2 runtime token file (used by Sentinel CLI)."""
+        """Read and decrypt the B2 runtime token file (verifying ACL when required)."""
         if not self.token_path.exists():
             raise FileNotFoundError(f"Runtime token file not found: {self.token_path}")
+        if self.require_acl:
+            ok, reason = verify_current_user_only_acl(self.token_path)
+            if not ok:
+                raise SecurityStorageError(
+                    f"Runtime token file has unexpected permissions ({reason})."
+                )
         raw_encoded = self.token_path.read_bytes()
         protected = base64.b64decode(raw_encoded)
-        return _dpapi_unprotect(protected).decode("utf-8")
+        return _dpapi_unprotect(protected, require_dpapi=self.require_dpapi).decode("utf-8")
 
     def issue_launch_code(self) -> tuple[str, float]:
         """Issue an ephemeral >=256-bit one-time launch code (stored in memory only)."""
@@ -148,10 +201,7 @@ class LocalAuthManager:
         return raw_code, expires_at
 
     def exchange_launch_code(self, raw_code: str) -> tuple[str, str] | None:
-        """Atomically redeem a one-time launch code for (session_id, csrf_nonce).
-
-        Uses lock + immediate delete-on-read to prevent replay and concurrent exchange races.
-        """
+        """Atomically redeem a one-time launch code for (session_id, csrf_nonce)."""
         if not raw_code or len(raw_code) < 16:
             return None
         candidate_digest = self._hash_token(raw_code)
